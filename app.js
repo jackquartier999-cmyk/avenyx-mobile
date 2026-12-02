@@ -13,6 +13,7 @@ let session = null;
 let data = null;          // {companies: Map, portfolios: Map, requests: [], newer, offline}
 let poll = null;
 let refreshing = null;
+let loads = 0;
 
 // ---------- Session ----------
 function loadSession() {
@@ -124,12 +125,16 @@ async function refresh(force = false) {
   if (!session) return;
   if (refreshing && !force) return refreshing;
   setNotice($("#home-status"), data ? "" : "Chargement de tes entreprises…");
+  // Seul le dernier chargement lancé s'applique : un chargement plus ancien ne fait jamais réapparaître un élément supprimé.
+  const generation = ++loads;
   refreshing = load().then(result => {
+    if (generation !== loads) return;
     data = result;
     $("#offline").hidden = !result.offline;
     setNotice($("#home-status"), result.newer ? result.newer + " élément(s) créés par une version plus récente d’AVENYX OS : recharge l’application pour les voir." : "");
     renderHome();
-  }).catch(error => setNotice($("#home-status"), error.message, true)).finally(() => { refreshing = null; });
+  }).catch(error => { if (generation === loads) setNotice($("#home-status"), error.message, true); })
+    .finally(() => { if (generation === loads) refreshing = null; });
   return refreshing;
 }
 
@@ -192,21 +197,31 @@ function renderHome() {
 }
 
 // ---------- Lecteur ----------
+// Cadre créé à chaque ouverture (aucun cadre vide dans la page) ; aucun script n'y est autorisé (sandbox).
+function newFrame() {
+  const frame = node("iframe", {id: "frame", title: "Portfolio"});
+  frame.setAttribute("sandbox", "allow-popups allow-popups-to-escape-sandbox");
+  $("#frame-slot").replaceChildren(frame);
+  return frame;
+}
 async function openViewer(id) {
-  const frame = $("#frame"), status = $("#viewer-status");
-  frame.removeAttribute("srcdoc");
+  $("#frame-slot").replaceChildren();
+  const status = $("#viewer-status");
+  $("#delete").hidden = true;
   if (!data) await refresh();
   const portfolio = data && data.portfolios.get(id);
   if (!portfolio) { setNotice(status, "Portfolio introuvable. Il est peut-être encore en cours de synchronisation.", true); return; }
   $("#viewer-title").textContent = portfolio.name;
   $("#viewer-company").textContent = portfolio.companyName || "";
   $("#pdf").hidden = !portfolio.pdfSha;
+  $("#delete").hidden = false;
   setNotice(status, "Ouverture du portfolio…");
   try {
     let html = await (await blob(portfolio.htmlSha)).text();
-    // Les liens s'ouvrent hors du lecteur ; aucun script n'est autorisé dans le cadre (sandbox).
+    // Les liens s'ouvrent hors du lecteur.
     html = /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, match => match + "<base target='_blank'>") : "<base target='_blank'>" + html;
-    frame.srcdoc = html;
+    if (location.hash !== "#viewer/" + id) return;
+    newFrame().srcdoc = html;
     setNotice(status, "");
   } catch (error) { setNotice(status, error.message, true); }
 }
@@ -228,6 +243,32 @@ async function openPdf() {
       setTimeout(() => URL.revokeObjectURL(url), 60000);
     }
   } catch (error) { if (error.name !== "AbortError") setNotice(status, error.message, true); }
+  finally { button.disabled = false; }
+}
+
+// Suppression : le portfolio disparaît du dépôt, donc du téléphone et de tous les PC à leur prochaine synchronisation.
+// meta.json part en premier : sans lui, le portfolio n'existe plus pour le téléphone ni pour les PC.
+async function deletePortfolio() {
+  const id = location.hash.split("/")[1];
+  const portfolio = data && data.portfolios.get(id);
+  if (!portfolio) return;
+  if (!confirm("Supprimer « " + portfolio.name + " » ?\n\nIl disparaîtra aussi de tes PC. Cette action est définitive.")) return;
+  const button = $("#delete"), status = $("#viewer-status");
+  button.disabled = true; setNotice(status, "Suppression…");
+  try {
+    for (const name of ["meta.json", "portfolio.html", "portfolio.pdf"]) {
+      const path = "portfolios/" + id + "/" + name, sha = data.files.get(path);
+      if (!sha) continue;
+      const response = await gh("contents/" + session.account + "/" + path,
+        {method: "DELETE", body: {message: "Téléphone · " + session.account + " · suppression de " + portfolio.name, sha, branch: Branch}});
+      if (!response.ok && response.status !== 404) throw new Error("Suppression impossible (" + response.status + "). Vérifie ta connexion puis réessaie.");
+      data.files.delete(path);
+    }
+    data.portfolios.delete(id);
+    renderHome();
+    go("home");
+    refresh(true);
+  } catch (error) { setNotice(status, error.message, true); }
   finally { button.disabled = false; }
 }
 
@@ -379,6 +420,7 @@ $("#search").addEventListener("input", renderHome);
 $("#new").addEventListener("click", () => go("create"));
 $("#create-form").addEventListener("submit", submitCreate);
 $("#pdf").addEventListener("click", openPdf);
+$("#delete").addEventListener("click", deletePortfolio);
 document.querySelectorAll("[data-back]").forEach(button => button.addEventListener("click", () => go("home")));
 addEventListener("hashchange", route);
 addEventListener("online", () => { $("#offline").hidden = true; refresh(true); });

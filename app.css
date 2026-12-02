@@ -122,7 +122,9 @@ form { display: grid; gap: 14px; text-align: left; }
 
 /* Lecteur */
 .viewer { display: flex; flex-direction: column; height: 100dvh; padding-bottom: 0; }
+.viewer .frame-slot { flex: 1; display: flex; min-height: 0; }
 .viewer iframe { flex: 1; width: 100%; border: 0; background: #fff; }
+.ghost.icon { display: grid; place-items: center; padding: 0; color: var(--alert, #ffbec8); }
 .viewer .notice { margin: 10px 12px 0; }
 
 /* Création et suivi */
