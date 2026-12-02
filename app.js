@@ -8,12 +8,14 @@ const Format = 1;
 const Branch = "main";
 const BlobCache = "avenyx-donnees-v1";
 const Local = "https://avenyx.local/";
-const screens = ["login", "home", "viewer", "create", "track"];
+const screens = ["login", "home", "viewer", "create", "track", "company", "settings"];
+const SiteVersion = "0.8.2";
 let session = null;
 let data = null;          // {companies: Map, portfolios: Map, requests: [], newer, offline}
 let poll = null;
 let refreshing = null;
 let loads = 0;
+let loadedAt = 0;
 
 // ---------- Session ----------
 function loadSession() {
@@ -129,7 +131,7 @@ async function refresh(force = false) {
   const generation = ++loads;
   refreshing = load().then(result => {
     if (generation !== loads) return;
-    data = result;
+    data = result; loadedAt = Date.now();
     $("#offline").hidden = !result.offline;
     setNotice($("#home-status"), result.newer ? result.newer + " élément(s) créés par une version plus récente d’AVENYX OS : recharge l’application pour les voir." : "");
     renderHome();
@@ -304,8 +306,7 @@ async function submitCreate(event) {
   const name = form.elements.name.value.trim(), maps = form.elements.maps.value.trim(), description = form.elements.description.value.trim();
   if (!name || !description) { setNotice(status, "Renseigne le nom et la description.", true); return; }
   if (!mapsLink(maps)) { setNotice(status, "Colle un lien Google Maps en https (maps.app.goo.gl ou google.com/maps).", true); return; }
-  const random = crypto.getRandomValues(new Uint8Array(4));
-  const id = "m" + Date.now().toString(36) + [...random].map(b => b.toString(16).padStart(2, "0")).join("");
+  const id = newId();
   const request = {format: Format, id, account: session.account, name, maps, description, created: new Date().toISOString()};
   if (/^[A-Za-z0-9_-]{1,64}$/.test(form.elements.company.value)) request.company = form.elements.company.value;
   button.disabled = true; setNotice(status, "Envoi de la demande…");
@@ -318,6 +319,71 @@ async function submitCreate(event) {
     go("track", id);
   } catch (error) { setNotice(status, error.message, true); }
   finally { button.disabled = false; }
+}
+
+// ---------- Nouvelle entreprise ----------
+// La fiche part dans le dépôt de données au format partagé avec le PC ; les PC la récupèrent à leur prochaine synchronisation.
+function newId() {
+  const random = crypto.getRandomValues(new Uint8Array(4));
+  return "m" + Date.now().toString(36) + [...random].map(b => b.toString(16).padStart(2, "0")).join("");
+}
+function prepareCompany() {
+  $("#company-form").reset();
+  setNotice($("#company-status"), "");
+}
+async function submitCompany(thenPortfolio) {
+  const form = $("#company-form"), status = $("#company-status");
+  const value = name => form.elements[name].value.trim();
+  const name = value("name"), maps = value("maps");
+  if (!name) { setNotice(status, "Renseigne le nom de l’entreprise.", true); return; }
+  if (maps && !mapsLink(maps)) { setNotice(status, "Le lien Google Maps doit commencer par https (maps.app.goo.gl ou google.com/maps).", true); return; }
+  const twin = data && [...data.companies.values()].find(c => normalize(c.name) === normalize(name));
+  if (twin && !confirm("« " + twin.name + " » existe déjà. Créer quand même une deuxième fiche ?")) return;
+  const fields = {Statut: "À vérifier"};
+  if (value("description")) fields.Description = value("description");
+  if (maps) fields["Lien Google Maps"] = maps;
+  if (value("sector")) fields.Secteur = value("sector");
+  if (value("city")) fields.Ville = value("city");
+  const company = {format: Format, id: newId(), name, fields};
+  form.querySelectorAll("button").forEach(b => { b.disabled = true; });
+  setNotice(status, "Enregistrement…");
+  try {
+    const response = await gh("contents/" + session.account + "/companies/" + company.id + ".json",
+      {method: "PUT", body: {message: "Téléphone · " + session.account + " · nouvelle entreprise", content: utf8Base64(JSON.stringify(company)), branch: Branch}});
+    if (!response.ok) throw new Error("L’entreprise n’a pas pu être enregistrée (" + response.status + "). Vérifie ta connexion.");
+    if (data) { data.companies.set(company.id, company); renderHome(); }
+    if (thenPortfolio) go("create", company.id); else go("home");
+    refresh(true);
+  } catch (error) { setNotice(status, error.message, true); }
+  finally { form.querySelectorAll("button").forEach(b => { b.disabled = false; }); }
+}
+
+// ---------- Paramètres ----------
+function applyMotion() {
+  let reduced = false;
+  try { reduced = localStorage.getItem("avenyx-motion") === "reduced"; } catch { }
+  if (reduced) document.documentElement.dataset.motion = "reduced"; else delete document.documentElement.dataset.motion;
+  return reduced;
+}
+async function renderSettings() {
+  $("#settings-account").textContent = session.account === "Clement" ? "Clément" : session.account;
+  $("#settings-motion").checked = applyMotion();
+  $("#settings-version").textContent = "Site AVENYX OS " + SiteVersion + ".";
+  setNotice($("#settings-status"), "");
+  const sync = $("#settings-sync");
+  if (!data) sync.textContent = "Pas encore chargé.";
+  else {
+    const minutes = Math.round((Date.now() - loadedAt) / 60000);
+    sync.textContent = data.companies.size + " entreprise(s) et " + data.portfolios.size + " portfolio(s). " +
+      (data.offline ? "Hors ligne : dernière copie gardée sur le téléphone." : "À jour " + (minutes < 1 ? "à l’instant." : "il y a " + minutes + " min."));
+  }
+  const cacheText = $("#settings-cache");
+  try {
+    const store = await cache();
+    const count = store ? (await store.keys()).filter(k => k.url.includes("/blob/")).length : 0;
+    const estimate = navigator.storage && navigator.storage.estimate ? await navigator.storage.estimate() : null;
+    cacheText.textContent = count + " fichier(s) gardé(s) pour la consultation hors ligne" + (estimate && estimate.usage ? " (" + Math.max(1, Math.round(estimate.usage / 1048576)) + " Mo)." : ".");
+  } catch { cacheText.textContent = "Stockage hors ligne indisponible sur ce navigateur."; }
 }
 
 // ---------- Suivi ----------
@@ -393,6 +459,8 @@ function route() {
   if (name === "home") { $("#who").textContent = session.account === "Clement" ? "Clément" : session.account; refresh(); }
   if (name === "viewer") openViewer(id);
   if (name === "create") prepareCreate(id);
+  if (name === "company") prepareCompany();
+  if (name === "settings") renderSettings();
   if (name === "track") startTrack(id);
 }
 
@@ -418,6 +486,27 @@ $("#login-form").addEventListener("submit", async event => {
 $("#logout").addEventListener("click", () => logout());
 $("#search").addEventListener("input", renderHome);
 $("#new").addEventListener("click", () => go("create"));
+$("#new-company").addEventListener("click", () => go("company"));
+$("#open-settings").addEventListener("click", () => go("settings"));
+$("#company-form").addEventListener("submit", event => { event.preventDefault(); submitCompany(false); });
+$("#company-then-portfolio").addEventListener("click", () => submitCompany(true));
+$("#settings-refresh").addEventListener("click", async () => {
+  setNotice($("#settings-status"), "Actualisation…");
+  await refresh(true);
+  await renderSettings();
+  setNotice($("#settings-status"), "À jour.");
+});
+$("#settings-motion").addEventListener("change", event => {
+  try { if (event.target.checked) localStorage.setItem("avenyx-motion", "reduced"); else localStorage.removeItem("avenyx-motion"); } catch { }
+  applyMotion();
+});
+$("#settings-clear").addEventListener("click", async () => {
+  if (!confirm("Vider les portfolios gardés hors ligne ? Ils seront retéléchargés à la prochaine ouverture.")) return;
+  try { if ("caches" in self) await caches.delete(BlobCache); } catch { }
+  await renderSettings();
+  setNotice($("#settings-status"), "Copie hors ligne vidée.");
+});
+applyMotion();
 $("#create-form").addEventListener("submit", submitCreate);
 $("#pdf").addEventListener("click", openPdf);
 $("#delete").addEventListener("click", deletePortfolio);

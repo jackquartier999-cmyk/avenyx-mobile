@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#060d17">
+<meta name="theme-color" content="#05110c">
 <meta name="color-scheme" content="dark">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -49,7 +49,7 @@
   <header class="bar">
     <img src="icons/avenyx-mark.png" alt="" width="34" height="26">
     <div class="bar-title"><strong>AVENYX OS</strong><span id="who" class="muted"></span></div>
-    <button class="ghost" id="logout" type="button" aria-label="Se déconnecter">⏻</button>
+    <button class="ghost icon-plain" id="open-settings" type="button" aria-label="Paramètres"><svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
   </header>
   <div class="content">
     <label class="search glass"><span aria-hidden="true">⌕</span><input id="search" type="search" placeholder="Rechercher une entreprise ou un portfolio" autocomplete="off" enterkeyhint="search"></label>
@@ -57,7 +57,71 @@
     <p class="notice" id="home-status" role="status" aria-live="polite"></p>
     <div id="companies" class="list"></div>
   </div>
-  <button class="fab primary" id="new" type="button"><span aria-hidden="true">＋</span> Nouveau portfolio</button>
+  <div class="dock">
+    <button class="ghost" id="new-company" type="button"><span aria-hidden="true">＋</span> Entreprise</button>
+    <button class="primary" id="new" type="button"><span aria-hidden="true">＋</span> Portfolio</button>
+  </div>
+</section>
+
+<!-- 2 bis. Nouvelle entreprise (sans portfolio) -->
+<section id="company" class="screen" hidden>
+  <header class="bar">
+    <button class="ghost" data-back type="button" aria-label="Retour">‹</button>
+    <div class="bar-title"><strong>Nouvelle entreprise</strong><span class="muted">Ajoutée aussi sur tes PC</span></div>
+  </header>
+  <form id="company-form" class="content form glass" autocomplete="off" novalidate>
+    <label class="field">Nom de l’entreprise <input name="name" maxlength="160" required></label>
+    <div class="pair">
+      <label class="field">Secteur <input name="sector" maxlength="80" placeholder="Boulangerie, garage…"></label>
+      <label class="field">Ville <input name="city" maxlength="80"></label>
+    </div>
+    <label class="field">Lien Google Maps (facultatif) <input name="maps" type="url" inputmode="url" maxlength="2048" placeholder="https://maps.app.goo.gl/…"></label>
+    <label class="field">Description de l’activité
+      <textarea name="description" rows="8" maxlength="6000" placeholder="Services vendus, prix, horaires, noms, ambiance… et les codes couleur de la marque (#6B3E26)."></textarea>
+    </label>
+    <button class="primary" type="submit">Enregistrer l’entreprise</button>
+    <button class="ghost wide" id="company-then-portfolio" type="button">Enregistrer et créer un portfolio</button>
+    <p class="notice" id="company-status" role="status" aria-live="polite"></p>
+  </form>
+</section>
+
+<!-- 2 ter. Paramètres -->
+<section id="settings" class="screen" hidden>
+  <header class="bar">
+    <button class="ghost" data-back type="button" aria-label="Retour">‹</button>
+    <div class="bar-title"><strong>Paramètres</strong><span class="muted">Version téléphone</span></div>
+  </header>
+  <div class="content settings">
+    <section class="glass panel">
+      <h2>Compte</h2>
+      <p>Connecté en tant que <strong id="settings-account"></strong>.</p>
+      <button class="ghost wide" id="logout" type="button">Se déconnecter</button>
+    </section>
+    <section class="glass panel">
+      <h2>Synchronisation</h2>
+      <p id="settings-sync" class="muted"></p>
+      <button class="ghost wide" id="settings-refresh" type="button">Actualiser maintenant</button>
+    </section>
+    <section class="glass panel">
+      <h2>Affichage</h2>
+      <label class="switch"><input type="checkbox" id="settings-motion"><span>Réduire les animations</span></label>
+    </section>
+    <section class="glass panel">
+      <h2>Hors ligne</h2>
+      <p id="settings-cache" class="muted"></p>
+      <button class="ghost wide" id="settings-clear" type="button">Vider les portfolios gardés hors ligne</button>
+    </section>
+    <section class="glass panel">
+      <h2>Bien décrire une entreprise</h2>
+      <p class="muted small">L’IA lit toute la description : services et prix, horaires, noms (gérant, équipe), ambiance, et les codes couleur de la marque écrits avec un # (ex. #6B3E26 puis #F3E6CF). La première couleur donne le ton du portfolio, la deuxième colore les boutons ; les couleurs claires servent de fond.</p>
+    </section>
+    <section class="glass panel">
+      <h2>Installer sur l’iPhone</h2>
+      <p class="muted small">Dans Safari : Partager, puis « Sur l’écran d’accueil ». AVENYX s’ouvre alors en plein écran.</p>
+      <p class="muted small" id="settings-version"></p>
+    </section>
+    <p class="notice" id="settings-status" role="status" aria-live="polite"></p>
+  </div>
 </section>
 
 <!-- 3. Lecteur de portfolio -->
@@ -83,7 +147,7 @@
     <label class="field">Nom de l’entreprise <input name="name" maxlength="160" required></label>
     <label class="field">Lien Google Maps <input name="maps" type="url" inputmode="url" maxlength="2048" placeholder="https://maps.app.goo.gl/…" required></label>
     <label class="field">Description de l’activité
-      <textarea name="description" rows="7" maxlength="6000" required placeholder="Activité, services, clientèle, ambiance… Les codes couleur (#0A2540) sont aussi pris en compte."></textarea>
+      <textarea name="description" rows="7" maxlength="6000" required placeholder="Services vendus, prix, horaires, noms, ambiance… et les codes couleur de la marque (#6B3E26)."></textarea>
     </label>
     <p class="muted small">La rédaction, la relecture et la mise en page sont faites par AVENYX OS dans le cloud, comme sur le PC. Compte environ 2 à 4 minutes.</p>
     <button class="primary" type="submit">Créer le portfolio</button>
