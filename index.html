@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#060d17">
+<meta name="color-scheme" content="dark">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="AVENYX">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://api.github.com; img-src 'self' data: blob:; frame-src blob: data:; style-src 'self' 'unsafe-inline'; script-src 'self'; base-uri 'none'; form-action 'none'">
+<title>AVENYX OS</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="app.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<div class="atmosphere" aria-hidden="true"><span class="orbit one"></span><span class="orbit two"></span></div>
+
+<!-- 1. Connexion -->
+<section id="login" class="screen" hidden>
+  <div class="login-card glass">
+    <img class="brand" src="icons/avenyx-logo.png" alt="AVENYX OS" width="168" height="128">
+    <h1>Bonjour</h1>
+    <p class="muted">Choisis ton compte puis ton mot de passe AVENYX habituel.</p>
+    <form id="login-form" autocomplete="on">
+      <fieldset class="accounts">
+        <legend class="sr-only">Compte</legend>
+        <label><input type="radio" name="account" value="Dylan" required><span>Dylan</span></label>
+        <label><input type="radio" name="account" value="William"><span>William</span></label>
+        <label><input type="radio" name="account" value="Clement"><span>Clément</span></label>
+      </fieldset>
+      <input type="text" name="username" autocomplete="username" hidden>
+      <label class="field">Mot de passe
+        <input name="password" type="password" autocomplete="current-password" maxlength="512" required>
+      </label>
+      <button class="primary" type="submit">Se connecter</button>
+      <p class="notice" id="login-status" role="status" aria-live="polite"></p>
+    </form>
+  </div>
+</section>
+
+<!-- 2. Entreprises et portfolios -->
+<section id="home" class="screen" hidden>
+  <header class="bar">
+    <img src="icons/avenyx-mark.png" alt="" width="34" height="26">
+    <div class="bar-title"><strong>AVENYX OS</strong><span id="who" class="muted"></span></div>
+    <button class="ghost" id="logout" type="button" aria-label="Se déconnecter">⏻</button>
+  </header>
+  <div class="content">
+    <label class="search glass"><span aria-hidden="true">⌕</span><input id="search" type="search" placeholder="Rechercher une entreprise ou un portfolio" autocomplete="off" enterkeyhint="search"></label>
+    <div id="pending"></div>
+    <p class="notice" id="home-status" role="status" aria-live="polite"></p>
+    <div id="companies" class="list"></div>
+  </div>
+  <button class="fab primary" id="new" type="button"><span aria-hidden="true">＋</span> Nouveau portfolio</button>
+</section>
+
+<!-- 3. Lecteur de portfolio -->
+<section id="viewer" class="screen viewer" hidden>
+  <header class="bar">
+    <button class="ghost" data-back type="button" aria-label="Retour">‹</button>
+    <div class="bar-title"><strong id="viewer-title"></strong><span id="viewer-company" class="muted"></span></div>
+    <button class="ghost" id="pdf" type="button">PDF</button>
+  </header>
+  <p class="notice" id="viewer-status" role="status" aria-live="polite"></p>
+  <iframe id="frame" title="Portfolio" sandbox="allow-popups allow-popups-to-escape-sandbox"></iframe>
+</section>
+
+<!-- 4. Nouveau portfolio -->
+<section id="create" class="screen" hidden>
+  <header class="bar">
+    <button class="ghost" data-back type="button" aria-label="Retour">‹</button>
+    <div class="bar-title"><strong>Nouveau portfolio</strong><span class="muted">Généré dans le cloud</span></div>
+  </header>
+  <form id="create-form" class="content form glass" autocomplete="off" novalidate>
+    <input type="hidden" name="company">
+    <label class="field">Nom de l’entreprise <input name="name" maxlength="160" required></label>
+    <label class="field">Lien Google Maps <input name="maps" type="url" inputmode="url" maxlength="2048" placeholder="https://maps.app.goo.gl/…" required></label>
+    <label class="field">Description de l’activité
+      <textarea name="description" rows="7" maxlength="6000" required placeholder="Activité, services, clientèle, ambiance… Les codes couleur (#0A2540) sont aussi pris en compte."></textarea>
+    </label>
+    <p class="muted small">La rédaction, la relecture et la mise en page sont faites par AVENYX OS dans le cloud, comme sur le PC. Compte environ 2 à 4 minutes.</p>
+    <button class="primary" type="submit">Créer le portfolio</button>
+    <p class="notice" id="create-status" role="status" aria-live="polite"></p>
+  </form>
+</section>
+
+<!-- 5. Suivi de la création -->
+<section id="track" class="screen" hidden>
+  <header class="bar">
+    <button class="ghost" data-back type="button" aria-label="Retour">‹</button>
+    <div class="bar-title"><strong>Création en cours</strong><span id="track-name" class="muted"></span></div>
+  </header>
+  <div class="content">
+    <div class="track glass">
+      <div class="pulse" aria-hidden="true"><span></span><span></span><span></span></div>
+      <ol class="steps">
+        <li data-step="queued">Demande envoyée</li>
+        <li data-step="running">Analyse, rédaction et relecture par l’IA</li>
+        <li data-step="done">Portfolio prêt</li>
+      </ol>
+      <p id="track-message" role="status" aria-live="polite"></p>
+      <p class="muted small" id="track-clock"></p>
+      <div class="actions"><button class="primary" id="track-open" type="button" hidden>Ouvrir le portfolio</button></div>
+    </div>
+  </div>
+</section>
+
+<p id="offline" class="offline" role="status" hidden>Hors ligne : seuls les portfolios déjà consultés sont disponibles.</p>
+</body>
+</html>

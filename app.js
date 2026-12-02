@@ -1,0 +1,389 @@
+// AVENYX OS · version téléphone. HTML, CSS et JS natifs, sans framework ni dépendance.
+// Le jeton du dépôt de données est déchiffré avec le mot de passe (WebCrypto), puis gardé en sessionStorage uniquement.
+// Toutes les données passent par l'API GitHub (api.github.com, CORS) sur le dépôt privé avenyx-data.
+import { openAccess } from "./access.js";
+
+const $ = selector => document.querySelector(selector);
+const Format = 1;
+const Branch = "main";
+const BlobCache = "avenyx-donnees-v1";
+const Local = "https://avenyx.local/";
+const screens = ["login", "home", "viewer", "create", "track"];
+let session = null;
+let data = null;          // {companies: Map, portfolios: Map, requests: [], newer, offline}
+let poll = null;
+let refreshing = null;
+
+// ---------- Session ----------
+function loadSession() {
+  try { session = JSON.parse(sessionStorage.getItem("avenyx-session")); } catch { session = null; }
+  if (!session || !session.token || !session.account) session = null;
+}
+function logout(message = "") {
+  sessionStorage.removeItem("avenyx-session");
+  session = null; data = null;
+  go("login");
+  setNotice($("#login-status"), message, true);
+}
+
+// ---------- GitHub ----------
+async function gh(path, {method = "GET", body, raw = false} = {}) {
+  const headers = {Authorization: "Bearer " + session.token, Accept: raw ? "application/vnd.github.raw+json" : "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"};
+  if (body) headers["Content-Type"] = "application/json";
+  const response = await fetch("https://api.github.com/repos/" + session.repository + "/" + path, {method, headers, cache: "no-store", body: body ? JSON.stringify(body) : undefined});
+  if (response.status === 401) { logout("Accès expiré : reconnecte-toi. Si le problème continue, préviens Dylan (jeton à renouveler)."); throw new Error("Accès refusé."); }
+  return response;
+}
+async function cache() { return "caches" in self ? caches.open(BlobCache) : null; }
+// Blobs Git : contenu immuable repéré par son empreinte, donc mis en cache sans risque (portfolios consultés hors ligne).
+async function blob(sha) {
+  const store = await cache(), key = Local + "blob/" + sha;
+  const hit = store && await store.match(key);
+  if (hit) return hit;
+  const response = await gh("git/blobs/" + sha, {raw: true});
+  if (!response.ok) throw new Error("Lecture impossible (" + response.status + ").");
+  const bytes = await response.arrayBuffer();
+  if (store) {
+    await store.put(key, new Response(bytes));
+    const keys = await store.keys();
+    for (const old of keys.slice(0, Math.max(0, keys.length - 120))) if (old.url.includes("/blob/")) await store.delete(old);
+  }
+  return new Response(bytes);
+}
+async function json(sha) { return JSON.parse(await (await blob(sha)).text()); }
+async function tree() {
+  const store = await cache(), key = Local + "tree/" + session.account;
+  try {
+    const response = await gh("git/trees/" + Branch + "?recursive=1");
+    if (response.status === 404 || response.status === 409) return {files: new Map(), offline: false};
+    if (!response.ok) throw new Error("Lecture du dépôt impossible (" + response.status + ").");
+    const body = await response.json();
+    const prefix = session.account + "/";
+    const files = body.tree.filter(node => node.type === "blob" && node.path.startsWith(prefix)).map(node => [node.path.slice(prefix.length), node.sha]);
+    if (store) await store.put(key, new Response(JSON.stringify(files)));
+    return {files: new Map(files), offline: false};
+  } catch (error) {
+    const hit = store && await store.match(key);
+    if (!hit || error.message === "Accès refusé.") throw error;
+    return {files: new Map(await hit.json()), offline: true};
+  }
+}
+async function limited(items, worker, size = 8) {
+  const results = []; let index = 0;
+  await Promise.all(Array.from({length: Math.min(size, items.length)}, async () => {
+    while (index < items.length) { const i = index++; try { results[i] = await worker(items[i]); } catch { results[i] = null; } }
+  }));
+  return results;
+}
+function utf8Base64(text) {
+  let binary = "";
+  for (const byte of new TextEncoder().encode(text)) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
+
+// ---------- Données ----------
+async function load() {
+  const {files, offline} = await tree();
+  const result = {companies: new Map(), portfolios: new Map(), requests: [], newer: 0, offline, files};
+  const companyFiles = [], metaFiles = [], requestFiles = [];
+  for (const [path, sha] of files) {
+    let m;
+    if ((m = /^companies\/([A-Za-z0-9_-]{1,64})\.json$/.exec(path))) companyFiles.push([m[1], sha]);
+    else if ((m = /^portfolios\/([A-Za-z0-9_-]{1,64})\/meta\.json$/.exec(path))) metaFiles.push([m[1], sha]);
+    else if ((m = /^requests\/([A-Za-z0-9_-]{1,64})\.json$/.exec(path))) requestFiles.push([m[1], sha]);
+  }
+  const companies = await limited(companyFiles, ([, sha]) => json(sha));
+  companies.forEach(company => {
+    if (!company) return;
+    if (company.format > Format) { result.newer++; return; }
+    if (company.format === Format) result.companies.set(company.id, company);
+  });
+  const metas = await limited(metaFiles, ([, sha]) => json(sha));
+  metas.forEach((meta, i) => {
+    if (!meta) return;
+    if (meta.format > Format) { result.newer++; return; }
+    if (meta.format !== Format) return;
+    const id = metaFiles[i][0];
+    meta.htmlSha = files.get("portfolios/" + id + "/portfolio.html");
+    meta.pdfSha = files.get("portfolios/" + id + "/portfolio.pdf");
+    if (meta.htmlSha) result.portfolios.set(id, meta);
+  });
+  // Demandes récentes : en attente, en cours ou en échec (les réussies apparaissent comme portfolios).
+  const requests = await limited(requestFiles, async ([id, sha]) => {
+    const request = await json(sha);
+    const statusSha = files.get("requests/" + id + ".status.json");
+    request.status = statusSha ? await json(statusSha) : {state: "queued"};
+    return request;
+  });
+  const day = Date.now() - 24 * 3600 * 1000;
+  result.requests = requests.filter(r => r && r.status.state !== "done" && Date.parse(r.created || 0) > day)
+    .sort((a, b) => String(b.created).localeCompare(String(a.created)));
+  return result;
+}
+async function refresh(force = false) {
+  if (!session) return;
+  if (refreshing && !force) return refreshing;
+  setNotice($("#home-status"), data ? "" : "Chargement de tes entreprises…");
+  refreshing = load().then(result => {
+    data = result;
+    $("#offline").hidden = !result.offline;
+    setNotice($("#home-status"), result.newer ? result.newer + " élément(s) créés par une version plus récente d’AVENYX OS : recharge l’application pour les voir." : "");
+    renderHome();
+  }).catch(error => setNotice($("#home-status"), error.message, true)).finally(() => { refreshing = null; });
+  return refreshing;
+}
+
+// ---------- Rendu ----------
+function setNotice(element, text, error = false) { element.textContent = text || ""; element.classList.toggle("error", !!error); }
+function node(tag, props = {}, children = []) {
+  const element = Object.assign(document.createElement(tag), props);
+  for (const child of [].concat(children)) if (child != null) element.append(child);
+  return element;
+}
+function dateText(value) {
+  const time = Date.parse(value || "");
+  return Number.isNaN(time) ? "" : new Date(time).toLocaleDateString("fr-FR", {day: "numeric", month: "short", year: "numeric"});
+}
+function normalize(text) { return String(text || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase(); }
+function renderHome() {
+  if (!data) return;
+  const query = normalize($("#search").value);
+  const pending = $("#pending");
+  pending.replaceChildren(...data.requests.map(request => {
+    const failed = request.status.state === "failed";
+    const button = node("button", {type: "button", className: "request" + (failed ? " failed" : "")}, [
+      node("span", {}, [node("strong", {textContent: request.name}),
+        node("small", {textContent: failed ? "Échec : " + (request.status.message || "réessaie") : request.status.state === "running" ? "Génération en cours…" : "En attente du cloud…"})]),
+      node("span", {className: "chip", textContent: failed ? "Voir" : "Suivre", style: "flex:none"})]);
+    button.addEventListener("click", () => go("track", request.id));
+    return button;
+  }));
+  const groups = new Map();
+  for (const company of data.companies.values()) groups.set(company.id, {company, items: []});
+  for (const portfolio of data.portfolios.values()) {
+    const key = groups.has(portfolio.company) ? portfolio.company : "__autres";
+    if (!groups.has(key)) groups.set(key, {company: {id: "", name: "Autres portfolios", fields: {}}, items: []});
+    groups.get(key).items.push(portfolio);
+  }
+  const visible = [...groups.values()].filter(({company, items}) => !query ||
+    normalize(company.name + " " + (company.fields && company.fields.Description)).includes(query) || items.some(p => normalize(p.name).includes(query)))
+    .sort((a, b) => (b.items.length > 0) - (a.items.length > 0) || a.company.name.localeCompare(b.company.name, "fr"));
+  const list = $("#companies");
+  if (!visible.length) {
+    list.replaceChildren(node("p", {className: "empty", textContent: query ? "Aucun résultat pour cette recherche." : "Aucune entreprise pour l’instant. Crée ton premier portfolio avec le bouton ci-dessous, ou ouvre AVENYX OS sur ton PC pour synchroniser tes entreprises."}));
+    return;
+  }
+  list.replaceChildren(...visible.map(({company, items}) => {
+    items.sort((a, b) => String(b.created || "").localeCompare(String(a.created || "")));
+    const actions = company.id ? node("button", {type: "button", className: "ghost", textContent: "＋ Portfolio", ariaLabel: "Nouveau portfolio pour " + company.name}) : null;
+    if (actions) actions.addEventListener("click", () => go("create", company.id));
+    const card = node("article", {className: "company glass"}, [
+      node("div", {className: "meta"}, [node("h2", {textContent: company.name}), actions]),
+      company.fields && company.fields.Description ? node("p", {textContent: company.fields.Description}) : null,
+      items.length ? node("div", {className: "portfolios"}, items.map(portfolio => {
+        const button = node("button", {type: "button", className: "portfolio"}, [
+          node("span", {}, [node("strong", {textContent: portfolio.name}),
+            node("small", {textContent: [portfolio.origin === "mobile" ? "Créé sur le téléphone" : "Créé sur le PC", dateText(portfolio.created)].filter(Boolean).join(" · ")})])]);
+        button.addEventListener("click", () => go("viewer", portfolio.id));
+        return button;
+      })) : null]);
+    return card;
+  }));
+}
+
+// ---------- Lecteur ----------
+async function openViewer(id) {
+  const frame = $("#frame"), status = $("#viewer-status");
+  frame.removeAttribute("srcdoc");
+  if (!data) await refresh();
+  const portfolio = data && data.portfolios.get(id);
+  if (!portfolio) { setNotice(status, "Portfolio introuvable. Il est peut-être encore en cours de synchronisation.", true); return; }
+  $("#viewer-title").textContent = portfolio.name;
+  $("#viewer-company").textContent = portfolio.companyName || "";
+  $("#pdf").hidden = !portfolio.pdfSha;
+  setNotice(status, "Ouverture du portfolio…");
+  try {
+    let html = await (await blob(portfolio.htmlSha)).text();
+    // Les liens s'ouvrent hors du lecteur ; aucun script n'est autorisé dans le cadre (sandbox).
+    html = /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, match => match + "<base target='_blank'>") : "<base target='_blank'>" + html;
+    frame.srcdoc = html;
+    setNotice(status, "");
+  } catch (error) { setNotice(status, error.message, true); }
+}
+async function openPdf() {
+  const portfolio = data && data.portfolios.get(location.hash.split("/")[1]);
+  if (!portfolio || !portfolio.pdfSha) return;
+  const button = $("#pdf"), status = $("#viewer-status");
+  button.disabled = true; setNotice(status, "Préparation du PDF…");
+  try {
+    const bytes = await (await blob(portfolio.pdfSha)).arrayBuffer();
+    const name = (portfolio.name || "portfolio").replace(/[^\p{L}\p{N} _-]+/gu, "").trim() + ".pdf";
+    const file = new File([bytes], name, {type: "application/pdf"});
+    setNotice(status, "");
+    if (navigator.canShare && navigator.canShare({files: [file]})) await navigator.share({files: [file], title: portfolio.name});
+    else {
+      const url = URL.createObjectURL(file);
+      const link = node("a", {href: url, target: "_blank", download: name});
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    }
+  } catch (error) { if (error.name !== "AbortError") setNotice(status, error.message, true); }
+  finally { button.disabled = false; }
+}
+
+// ---------- Création ----------
+function prepareCreate(companyId) {
+  const form = $("#create-form");
+  form.reset();
+  setNotice($("#create-status"), "");
+  const company = companyId && data && data.companies.get(companyId);
+  form.elements.company.value = company ? company.id : "";
+  if (company) {
+    form.elements.name.value = company.name;
+    form.elements.maps.value = (company.fields && company.fields["Lien Google Maps"]) || "";
+    form.elements.description.value = (company.fields && company.fields.Description) || "";
+  }
+  const retry = sessionStorage.getItem("avenyx-retry");
+  if (retry) {
+    sessionStorage.removeItem("avenyx-retry");
+    const previous = JSON.parse(retry);
+    for (const field of ["company", "name", "maps", "description"]) form.elements[field].value = previous[field] || "";
+  }
+}
+function mapsLink(value) {
+  try {
+    const url = new URL(value.trim());
+    const host = url.hostname.toLowerCase();
+    return url.protocol === "https:" && (host === "maps.app.goo.gl" || host === "goo.gl" || /^(www\.)?google\.(com|fr)$/.test(host) || /^maps\.google\.(com|fr)$/.test(host));
+  } catch { return false; }
+}
+async function submitCreate(event) {
+  event.preventDefault();
+  const form = event.currentTarget, status = $("#create-status"), button = form.querySelector("button[type=submit]");
+  const name = form.elements.name.value.trim(), maps = form.elements.maps.value.trim(), description = form.elements.description.value.trim();
+  if (!name || !description) { setNotice(status, "Renseigne le nom et la description.", true); return; }
+  if (!mapsLink(maps)) { setNotice(status, "Colle un lien Google Maps en https (maps.app.goo.gl ou google.com/maps).", true); return; }
+  const random = crypto.getRandomValues(new Uint8Array(4));
+  const id = "m" + Date.now().toString(36) + [...random].map(b => b.toString(16).padStart(2, "0")).join("");
+  const request = {format: Format, id, account: session.account, name, maps, description, created: new Date().toISOString()};
+  if (/^[A-Za-z0-9_-]{1,64}$/.test(form.elements.company.value)) request.company = form.elements.company.value;
+  button.disabled = true; setNotice(status, "Envoi de la demande…");
+  try {
+    const response = await gh("contents/" + session.account + "/requests/" + id + ".json",
+      {method: "PUT", body: {message: "Téléphone · " + session.account + " · nouveau portfolio", content: utf8Base64(JSON.stringify(request, null, 2)), branch: Branch}});
+    if (!response.ok) throw new Error("La demande n’a pas pu être envoyée (" + response.status + "). Vérifie ta connexion.");
+    sessionStorage.setItem("avenyx-request-" + id, JSON.stringify(request));
+    if (data) data.requests.unshift({...request, status: {state: "queued"}});
+    go("track", id);
+  } catch (error) { setNotice(status, error.message, true); }
+  finally { button.disabled = false; }
+}
+
+// ---------- Suivi ----------
+function startTrack(id) {
+  const box = $(".track"), message = $("#track-message"), clock = $("#track-clock"), open = $("#track-open");
+  let request = null;
+  try { request = JSON.parse(sessionStorage.getItem("avenyx-request-" + id)); } catch { }
+  if (!request && data) request = data.requests.find(r => r.id === id) || null;
+  $("#track-name").textContent = request ? request.name : "";
+  box.className = "track glass"; open.hidden = true;
+  const started = request && Date.parse(request.created) || Date.now();
+  const show = state => {
+    const order = ["queued", "running", "done"];
+    $(".steps").querySelectorAll("li").forEach(li => {
+      const index = order.indexOf(li.dataset.step), current = order.indexOf(state === "failed" ? "running" : state);
+      li.className = index < current || state === "done" ? "passed" : index === current ? "active" : "";
+    });
+  };
+  show("queued");
+  message.textContent = "Demande envoyée. Le cloud démarre la génération…";
+  const tick = async () => {
+    const seconds = Math.max(0, Math.round((Date.now() - started) / 1000));
+    clock.textContent = "Temps écoulé : " + Math.floor(seconds / 60) + " min " + String(seconds % 60).padStart(2, "0") + " s";
+    try {
+      const response = await gh("contents/" + session.account + "/requests/" + id + ".status.json?ref=" + Branch, {raw: true});
+      if (response.status === 404) return;
+      if (!response.ok) return;
+      const status = await response.json();
+      if (status.state === "running") { show("running"); message.textContent = status.message || "Génération en cours…"; }
+      if (status.state === "failed") {
+        stopTrack(); show("failed"); box.classList.add("failed");
+        message.textContent = "La création a échoué : " + (status.message || "erreur inconnue.");
+        open.hidden = false; open.textContent = "Réessayer";
+        open.onclick = () => { if (request) sessionStorage.setItem("avenyx-retry", JSON.stringify(request)); go("create"); };
+      }
+      if (status.state === "done") {
+        stopTrack(); show("done"); box.classList.add("done");
+        message.textContent = "Portfolio prêt" + (status.seconds ? " (généré en " + Math.round(status.seconds / 60 * 10) / 10 + " min)." : ".");
+        open.hidden = false; open.textContent = "Ouvrir le portfolio";
+        open.onclick = () => go("viewer", status.portfolio);
+        await refresh(true);
+        setTimeout(() => { if (location.hash === "#track/" + id) go("viewer", status.portfolio); }, 1200);
+      }
+    } catch { message.textContent = "Connexion perdue, nouvel essai dans quelques secondes…"; }
+  };
+  stopTrack();
+  tick();
+  poll = setInterval(tick, 10000);
+  clockTimer = setInterval(() => {
+    const seconds = Math.max(0, Math.round((Date.now() - started) / 1000));
+    if (!box.classList.contains("done") && !box.classList.contains("failed"))
+      clock.textContent = "Temps écoulé : " + Math.floor(seconds / 60) + " min " + String(seconds % 60).padStart(2, "0") + " s";
+  }, 1000);
+}
+let clockTimer = null;
+function stopTrack() { clearInterval(poll); clearInterval(clockTimer); poll = clockTimer = null; }
+
+// ---------- Navigation ----------
+function go(route, id = "") { location.hash = route + (id ? "/" + id : ""); }
+function route() {
+  loadSession();
+  let [name, id] = location.hash.slice(1).split("/");
+  if (!session) name = "login";
+  else if (!screens.includes(name) || name === "login") name = "home";
+  if (name !== "track") stopTrack();
+  for (const screen of screens) $("#" + screen).hidden = screen !== name;
+  window.scrollTo(0, 0);
+  if (name === "login") {
+    const last = localStorage.getItem("avenyx-account");
+    const choice = last && $("#login-form").querySelector("input[value='" + last + "']");
+    if (choice) choice.checked = true;
+  }
+  if (name === "home") { $("#who").textContent = session.account === "Clement" ? "Clément" : session.account; refresh(); }
+  if (name === "viewer") openViewer(id);
+  if (name === "create") prepareCreate(id);
+  if (name === "track") startTrack(id);
+}
+
+$("#login-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const form = event.currentTarget, status = $("#login-status"), button = form.querySelector("button");
+  const account = form.elements.account.value, password = form.elements.password.value;
+  if (!account) { setNotice(status, "Choisis ton compte.", true); return; }
+  button.disabled = true; setNotice(status, "Vérification…");
+  try {
+    const response = await fetch("access.json", {cache: "no-cache"});
+    if (!response.ok) throw new Error("Accès indisponible. Vérifie ta connexion puis réessaie.");
+    const grant = await openAccess(await response.json(), account, password);
+    if (!grant) { setNotice(status, "Mot de passe incorrect.", true); form.elements.password.select(); return; }
+    sessionStorage.setItem("avenyx-session", JSON.stringify({account, token: grant.token, repository: grant.repository}));
+    try { localStorage.setItem("avenyx-account", account); } catch { }
+    form.elements.password.value = "";
+    setNotice(status, "");
+    go("home");
+  } catch (error) { setNotice(status, error.message, true); }
+  finally { button.disabled = false; }
+});
+$("#logout").addEventListener("click", () => logout());
+$("#search").addEventListener("input", renderHome);
+$("#new").addEventListener("click", () => go("create"));
+$("#create-form").addEventListener("submit", submitCreate);
+$("#pdf").addEventListener("click", openPdf);
+document.querySelectorAll("[data-back]").forEach(button => button.addEventListener("click", () => go("home")));
+addEventListener("hashchange", route);
+addEventListener("online", () => { $("#offline").hidden = true; refresh(true); });
+addEventListener("offline", () => { $("#offline").hidden = false; });
+document.addEventListener("visibilitychange", () => { if (!document.hidden && session && location.hash.startsWith("#home")) refresh(true); });
+// Service worker refusé (mode Isolement de l'iPhone, navigation privée) : le site marche sans copie hors ligne.
+try { if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {}); } catch { /* indisponible */ }
+route();
