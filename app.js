@@ -9,7 +9,7 @@ const Branch = "main";
 const BlobCache = "avenyx-donnees-v1";
 const Local = "https://avenyx.local/";
 const screens = ["login", "home", "viewer", "create", "track", "company", "settings"];
-const SiteVersion = "0.8.4";
+const SiteVersion = "0.9.0";
 let session = null;
 let data = null;          // {companies: Map, portfolios: Map, requests: [], newer, offline}
 let poll = null;
@@ -152,7 +152,34 @@ function dateText(value) {
   return Number.isNaN(time) ? "" : new Date(time).toLocaleDateString("fr-FR", {day: "numeric", month: "short", year: "numeric"});
 }
 function normalize(text) { return String(text || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase(); }
+// Compteurs animés : seul le texte change, sur 0,7 s.
+function countTo(element, value) {
+  const from = Number(element.dataset.value || 0);
+  element.dataset.value = value;
+  if (from === value || document.documentElement.dataset.motion === "reduced" || matchMedia("(prefers-reduced-motion: reduce)").matches) { element.textContent = value; return; }
+  const start = performance.now(), length = 700;
+  const step = now => {
+    const t = Math.min(1, (now - start) / length), eased = 1 - Math.pow(1 - t, 3);
+    element.textContent = Math.round(from + (value - from) * eased);
+    if (t < 1 && element.dataset.value === String(value)) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+function renderHud() {
+  const hour = new Date().getHours(), name = session ? (session.account === "Clement" ? "Clément" : session.account) : "";
+  $("#hud-greeting").textContent = (hour >= 18 || hour < 5 ? "Bonsoir " : "Bonjour ") + name;
+  $("#hud-date").textContent = new Date().toLocaleDateString("fr-FR", {weekday: "short", day: "2-digit", month: "short"}).replace(/\./g, "");
+  if (!data) return;
+  const running = data.requests.filter(r => r.status.state !== "failed").length;
+  countTo($("#stat-companies"), data.companies.size);
+  countTo($("#stat-portfolios"), data.portfolios.size);
+  countTo($("#stat-running"), running);
+  // Pastille sur l'icône de l'application installée : nombre de créations en cours.
+  try { if (navigator.setAppBadge) { if (running) navigator.setAppBadge(running).catch(() => {}); else navigator.clearAppBadge().catch(() => {}); } } catch { }
+}
+let homeRendered = false;
 function renderHome() {
+  renderHud();
   if (!data) return;
   const query = normalize($("#search").value);
   const pending = $("#pending");
@@ -184,7 +211,7 @@ function renderHome() {
     items.sort((a, b) => String(b.created || "").localeCompare(String(a.created || "")));
     const actions = company.id ? node("button", {type: "button", className: "ghost", textContent: "＋ Portfolio", ariaLabel: "Nouveau portfolio pour " + company.name}) : null;
     if (actions) actions.addEventListener("click", () => go("create", company.id));
-    const card = node("article", {className: "company glass"}, [
+    const card = node("article", {className: "company glass" + (homeRendered ? "" : " enter")}, [
       node("div", {className: "meta"}, [node("h2", {textContent: company.name}), actions]),
       company.fields && company.fields.Description ? node("p", {textContent: company.fields.Description}) : null,
       items.length ? node("div", {className: "portfolios"}, items.map(portfolio => {
@@ -196,6 +223,8 @@ function renderHome() {
       })) : null]);
     return card;
   }));
+  list.querySelectorAll(".company.enter").forEach((card, i) => card.style.setProperty("--i", Math.min(i, 8)));
+  homeRendered = true;
 }
 
 // ---------- Lecteur ----------
@@ -306,6 +335,8 @@ async function submitCreate(event) {
   const name = form.elements.name.value.trim(), maps = form.elements.maps.value.trim(), description = form.elements.description.value.trim();
   if (!name || !description) { setNotice(status, "Renseigne le nom et la description.", true); return; }
   if (!mapsLink(maps)) { setNotice(status, "Colle un lien Google Maps en https (maps.app.goo.gl ou google.com/maps).", true); return; }
+  // Demandée pendant le geste (bouton « Créer ») : prévenir quand le portfolio est prêt, même si l'app passe en arrière-plan.
+  try { if ("Notification" in self && Notification.permission === "default") Notification.requestPermission().catch(() => {}); } catch { }
   const id = newId();
   const request = {format: Format, id, account: session.account, name, maps, description, created: new Date().toISOString()};
   if (/^[A-Za-z0-9_-]{1,64}$/.test(form.elements.company.value)) request.company = form.elements.company.value;
@@ -387,6 +418,19 @@ async function renderSettings() {
 }
 
 // ---------- Suivi ----------
+// Notification locale (application ouverte en arrière-plan) : un toucher rouvre le bon écran.
+async function notify(title, body, hash, tag) {
+  try {
+    if (!document.hidden || !("Notification" in self) || Notification.permission !== "granted" || !("serviceWorker" in navigator)) return;
+    const registration = await navigator.serviceWorker.ready;
+    await registration.showNotification(title, {body, tag, icon: "icons/icon-192.png", badge: "icons/icon-192.png", data: {hash}});
+  } catch { /* notifications indisponibles : l'écran de suivi suffit */ }
+}
+function setRing(percent) {
+  const value = Math.max(0, Math.min(100, Math.round(percent)));
+  $("#track-ring").style.setProperty("--value", value);
+  $("#track-percent").replaceChildren(String(value), node("small", {textContent: "%"}));
+}
 function startTrack(id) {
   const box = $(".track"), message = $("#track-message"), clock = $("#track-clock"), open = $("#track-open");
   let request = null;
@@ -395,7 +439,20 @@ function startTrack(id) {
   $("#track-name").textContent = request ? request.name : "";
   box.className = "track glass"; open.hidden = true;
   const started = request && Date.parse(request.created) || Date.now();
+  // Progression estimée : la génération dure 2 à 4 minutes ; l'anneau ralentit à l'approche de la fin sans l'atteindre seul.
+  let phase = "queued";
+  const progress = () => {
+    if (phase === "done") return 100;
+    const seconds = (Date.now() - started) / 1000;
+    return phase === "queued" ? Math.min(12, 4 + seconds / 4) : 12 + 82 * (1 - Math.exp(-seconds / 110));
+  };
+  const phases = {queued: "Liaison avec le cloud", running: "Rédaction et mise en page", done: "Transmission terminée", failed: "Création interrompue"};
+  setRing(0);
+  setTimeout(() => setRing(progress()), 60);
   const show = state => {
+    phase = state;
+    $("#track-phase").textContent = phases[state] || "";
+    if (state !== "failed") setRing(progress());
     const order = ["queued", "running", "done"];
     $(".steps").querySelectorAll("li").forEach(li => {
       const index = order.indexOf(li.dataset.step), current = order.indexOf(state === "failed" ? "running" : state);
@@ -416,6 +473,7 @@ function startTrack(id) {
       if (status.state === "failed") {
         stopTrack(); show("failed"); box.classList.add("failed");
         message.textContent = "La création a échoué : " + (status.message || "erreur inconnue.");
+        notify("Création interrompue", (request ? request.name + " : " : "") + (status.message || "réessaie depuis l’application."), "#track/" + id, "avenyx-" + id);
         open.hidden = false; open.textContent = "Réessayer";
         open.onclick = () => { if (request) sessionStorage.setItem("avenyx-retry", JSON.stringify(request)); go("create"); };
       }
@@ -424,6 +482,7 @@ function startTrack(id) {
         message.textContent = "Portfolio prêt" + (status.seconds ? " (généré en " + Math.round(status.seconds / 60 * 10) / 10 + " min)." : ".");
         open.hidden = false; open.textContent = "Ouvrir le portfolio";
         open.onclick = () => go("viewer", status.portfolio);
+        notify("Portfolio prêt", (request ? request.name : "Ton portfolio") + " est prêt à présenter.", "#viewer/" + status.portfolio, "avenyx-" + id);
         await refresh(true);
         setTimeout(() => { if (location.hash === "#track/" + id) go("viewer", status.portfolio); }, 1200);
       }
@@ -434,6 +493,7 @@ function startTrack(id) {
   poll = setInterval(tick, 10000);
   clockTimer = setInterval(() => {
     const seconds = Math.max(0, Math.round((Date.now() - started) / 1000));
+    if (!box.classList.contains("done") && !box.classList.contains("failed")) setRing(progress());
     if (!box.classList.contains("done") && !box.classList.contains("failed"))
       clock.textContent = "Temps écoulé : " + Math.floor(seconds / 60) + " min " + String(seconds % 60).padStart(2, "0") + " s";
   }, 1000);

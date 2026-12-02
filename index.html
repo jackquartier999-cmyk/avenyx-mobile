@@ -15,6 +15,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="holo.css">
 <link rel="stylesheet" href="app.css">
 <script type="module" src="app.js"></script>
 </head>
@@ -24,6 +25,8 @@
 <!-- 1. Connexion -->
 <section id="login" class="screen" hidden>
   <div class="login-card glass">
+    <span class="login-scan" aria-hidden="true"></span>
+    <p class="hud-line login-hud"><span><i class="live-dot" aria-hidden="true"></i>Accès sécurisé</span><span>Clé déchiffrée sur l’appareil</span></p>
     <img class="brand" src="icons/avenyx-logo.png" alt="AVENYX OS" width="168" height="128">
     <h1>Bonjour</h1>
     <p class="muted">Choisis ton compte puis ton mot de passe AVENYX habituel.</p>
@@ -52,6 +55,12 @@
     <button class="ghost icon-plain" id="open-settings" type="button" aria-label="Paramètres"><svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
   </header>
   <div class="content">
+    <p class="hud-line home-hud"><span><i class="live-dot" aria-hidden="true"></i><b id="hud-greeting">En ligne</b></span><span id="hud-date"></span></p>
+    <div class="hud-stats" id="hud-stats">
+      <div class="hud-stat"><strong id="stat-companies">0</strong><span>Entreprises</span></div>
+      <div class="hud-stat"><strong id="stat-portfolios">0</strong><span>Portfolios</span></div>
+      <div class="hud-stat"><strong id="stat-running">0</strong><span>En cours</span></div>
+    </div>
     <label class="search glass"><span aria-hidden="true">⌕</span><input id="search" type="search" placeholder="Rechercher une entreprise ou un portfolio" autocomplete="off" enterkeyhint="search"></label>
     <div id="pending"></div>
     <p class="notice" id="home-status" role="status" aria-live="polite"></p>
@@ -129,7 +138,7 @@
   <header class="bar">
     <button class="ghost" data-back type="button" aria-label="Retour">‹</button>
     <div class="bar-title"><strong id="viewer-title"></strong><span id="viewer-company" class="muted"></span></div>
-    <button class="ghost" id="pdf" type="button">PDF</button>
+    <button class="ghost" id="pdf" type="button" aria-label="Partager le PDF">Partager</button>
     <button class="ghost icon" id="delete" type="button" aria-label="Supprimer ce portfolio"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13M10 11v6M14 11v6"/></svg></button>
   </header>
   <p class="notice" id="viewer-status" role="status" aria-live="polite"></p>
@@ -163,7 +172,8 @@
   </header>
   <div class="content">
     <div class="track glass">
-      <div class="pulse" aria-hidden="true"><span></span><span></span><span></span></div>
+      <div class="hud-ring track-ring" id="track-ring"><svg viewBox="0 0 40 40" aria-hidden="true"><circle class="ring-track" cx="20" cy="20" r="15.9155"/><circle class="ticks" cx="20" cy="20" r="18.6"/><circle class="value" cx="20" cy="20" r="15.9155" pathLength="100"/></svg><span class="ring-orbit" aria-hidden="true"></span><span class="pulse" aria-hidden="true"><span></span><span></span></span><b id="track-percent">0<small>%</small></b></div>
+      <p class="hud-label track-phase" id="track-phase">Liaison avec le cloud</p>
       <ol class="steps">
         <li data-step="queued">Demande envoyée</li>
         <li data-step="running">Analyse, rédaction et relecture par l’IA</li>

@@ -1,0 +1,97 @@
+/* AVENYX OS · couche « holographique » commune au PC (application Windows et espace web) et au téléphone.
+   Un seul fichier pour les deux plateformes : il n'utilise que des variables, chaque plateforme garde ses couleurs.
+     --holo-rgb  : lumière principale (cyan sur PC, transformé en rouge par le thème ; vert émeraude sur le téléphone)
+     --holo2-rgb : lumière secondaire (violet sur PC, rouge orangé après thème ; vert tilleul sur le téléphone)
+   Performance : les animations continues ne touchent que transform et opacity, sauf la bordure holographique,
+   animée seulement pendant le survol d'UN élément (ou d'une génération en cours) et coupée en qualité basse. */
+
+@property --holo-angle { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
+
+:root {
+  --hud-font: "Cascadia Code", "Cascadia Mono", "SF Mono", ui-monospace, Consolas, monospace;
+  /* Coins de visée dessinés dans le fond des panneaux : aucun élément ni pseudo-élément en plus, aucun coût d'animation. */
+  --hud-c: rgb(var(--holo-rgb) / .55);
+  --hud: linear-gradient(var(--hud-c), var(--hud-c)) left 9px top 9px / 13px 1.5px no-repeat,
+         linear-gradient(var(--hud-c), var(--hud-c)) left 9px top 9px / 1.5px 13px no-repeat,
+         linear-gradient(var(--hud-c), var(--hud-c)) right 9px top 9px / 13px 1.5px no-repeat,
+         linear-gradient(var(--hud-c), var(--hud-c)) right 9px top 9px / 1.5px 13px no-repeat,
+         linear-gradient(var(--hud-c), var(--hud-c)) left 9px bottom 9px / 13px 1.5px no-repeat,
+         linear-gradient(var(--hud-c), var(--hud-c)) left 9px bottom 9px / 1.5px 13px no-repeat,
+         linear-gradient(var(--hud-c), var(--hud-c)) right 9px bottom 9px / 13px 1.5px no-repeat,
+         linear-gradient(var(--hud-c), var(--hud-c)) right 9px bottom 9px / 1.5px 13px no-repeat;
+}
+
+/* ---------- Panneaux : coins de visée ---------- */
+:is(.card, .row, .stats > div, .glass, .empty, .hud-panel):not(.generator, .search, .no-hud) { background: var(--hud), var(--panel); }
+
+/* ---------- Bordure holographique tournante ---------- */
+:is(.project, .photo, .row, .company, .holo-edge, .request:not(.failed)) { position: relative; isolation: isolate; }
+:is(.project, .photo, .row, .company, .holo-edge, .request:not(.failed))::before {
+  content: ""; position: absolute; inset: 0; z-index: 2; border-radius: inherit; padding: 1.5px; pointer-events: none;
+  background: conic-gradient(from var(--holo-angle), transparent 0 52%, rgb(var(--holo-rgb) / .95) 70%, rgb(var(--holo2-rgb) / .95) 82%, rgb(255 255 255 / .9) 86%, transparent 92%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  opacity: 0; transition: opacity 280ms ease;
+  animation: holo-spin 3.4s linear infinite paused;
+}
+@media (hover: hover) and (pointer: fine) {
+  :is(.project, .photo, .row, .company, .holo-edge):is(:hover, :focus-within)::before { opacity: 1; animation-play-state: running; }
+}
+/* Génération en cours (téléphone) : la bordure tourne en permanence, c'est le signal « vivant ». */
+.request:not(.failed)::before, .holo-edge.live::before { opacity: 1; animation-play-state: running; }
+@keyframes holo-spin { to { --holo-angle: 360deg; } }
+
+/* ---------- Étiquettes de données (HUD) ---------- */
+.hud-label { font-family: var(--hud-font); font-size: .68rem; font-weight: 600; letter-spacing: .18em; text-transform: uppercase; color: rgb(var(--holo-rgb) / .85); }
+.hud-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; font-family: var(--hud-font); font-size: .7rem; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
+.hud-line > span { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+.hud-line b { color: var(--ink); font-weight: 600; }
+.live-dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: rgb(var(--holo-rgb)); box-shadow: 0 0 10px rgb(var(--holo-rgb) / .9); animation: live-pulse 1.8s ease-in-out infinite; }
+.live-dot.off { background: var(--muted); box-shadow: none; animation: none; }
+@keyframes live-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .35; transform: scale(.7); } }
+
+/* ---------- Compteurs ---------- */
+.hud-stats { display: grid; grid-template-columns: repeat(var(--hud-columns, 3), minmax(0, 1fr)); gap: 10px; }
+.hud-stat { position: relative; overflow: hidden; min-width: 0; padding: 12px 12px 10px; border-radius: var(--radius-sm, 10px); border: 1px solid rgb(var(--holo-rgb) / .18); background: var(--hud), var(--panel); }
+.hud-stat strong { display: block; font-size: 1.7rem; line-height: 1.05; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--ink); text-shadow: 0 0 22px rgb(var(--holo-rgb) / .45); }
+.hud-stat span { display: block; margin-top: 4px; font-family: var(--hud-font); font-size: .62rem; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Ligne de balayage qui traverse le compteur à l'apparition, une seule fois. */
+.hud-stat::after { content: ""; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 30%, rgb(var(--holo-rgb) / .22) 50%, transparent 70%); transform: translateX(-110%); animation: hud-scan 1.4s var(--ease-out, ease-out) .2s both; pointer-events: none; }
+@keyframes hud-scan { to { transform: translateX(110%); } }
+
+/* ---------- Anneau de progression (jauge circulaire) ---------- */
+.hud-ring { --value: 0; --size: 132px; position: relative; display: grid; place-items: center; width: var(--size); aspect-ratio: 1; flex: none; }
+.hud-ring svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); overflow: visible; }
+.hud-ring circle { fill: none; stroke-width: 7; }
+.hud-ring .ring-track { stroke: rgb(var(--holo-rgb) / .12); }
+.hud-ring .value { stroke: rgb(var(--holo-rgb)); stroke-linecap: round; stroke-dasharray: 100 100; stroke-dashoffset: calc(100 - var(--value)); filter: drop-shadow(0 0 6px rgb(var(--holo-rgb) / .8)); transition: stroke-dashoffset 1.2s var(--ease-out, ease-out); }
+.hud-ring .ticks { stroke: rgb(var(--holo-rgb) / .35); stroke-width: 2; stroke-dasharray: .6 4.4; }
+.hud-ring .ring-orbit { position: absolute; inset: -9px; border-radius: 50%; border: 1px dashed rgb(var(--holo2-rgb) / .35); animation: ring-orbit 24s linear infinite; }
+.hud-ring b { position: relative; font-size: 1.9rem; font-weight: 750; font-variant-numeric: tabular-nums; color: var(--ink); text-shadow: 0 0 18px rgb(var(--holo-rgb) / .6); }
+.hud-ring b small { font-size: .5em; color: var(--muted); }
+@keyframes ring-orbit { to { transform: rotate(360deg); } }
+
+/* ---------- Voile de lignes de balayage sur toute l'interface (fixe, dessiné une fois) ---------- */
+body::after {
+  content: ""; position: fixed; inset: 0; z-index: 2147483000; pointer-events: none;
+  background: repeating-linear-gradient(180deg, rgb(255 255 255 / .018) 0 1px, transparent 1px 3px);
+  mix-blend-mode: overlay;
+}
+
+/* ---------- Apparition « matérialisation » ---------- */
+.materialize { animation: materialize 620ms var(--ease-out, ease-out) both; }
+@keyframes materialize {
+  0% { opacity: 0; transform: translateY(10px) scaleY(.96); filter: brightness(2.2) saturate(.2); }
+  45% { opacity: 1; filter: brightness(1.4); }
+  100% { opacity: 1; transform: none; filter: none; }
+}
+
+/* ---------- Qualité adaptative et préférence de mouvement ---------- */
+html[data-quality="low"] :is(.project, .photo, .row, .company, .holo-edge, .request)::before { animation: none; background: rgb(var(--holo-rgb) / .55); }
+html[data-quality="low"] body::after, html[data-quality="low"] .hud-ring .ring-orbit { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  :is(.project, .photo, .row, .company, .holo-edge, .request)::before { animation: none !important; }
+  .live-dot, .hud-ring .ring-orbit, .hud-stat::after, .materialize { animation: none !important; }
+}
+html:is([data-motion="reduced"], [data-effects-reduced="true"]) :is(.project, .photo, .row, .company, .holo-edge, .request)::before,
+html:is([data-motion="reduced"], [data-effects-reduced="true"]) :is(.live-dot, .hud-ring .ring-orbit, .hud-stat::after, .materialize) { animation: none !important; }
