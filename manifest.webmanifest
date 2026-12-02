@@ -3,7 +3,7 @@
   "short_name": "AVENYX",
   "description": "Entreprises et portfolios AVENYX, création de portfolio dans le cloud.",
   "lang": "fr",
-  "start_url": "./#home",
+  "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",

@@ -9,7 +9,7 @@ const Branch = "main";
 const BlobCache = "avenyx-donnees-v1";
 const Local = "https://avenyx.local/";
 const screens = ["login", "home", "viewer", "create", "track", "company", "settings"];
-const SiteVersion = "0.8.2";
+const SiteVersion = "0.8.4";
 let session = null;
 let data = null;          // {companies: Map, portfolios: Map, requests: [], newer, offline}
 let poll = null;
@@ -442,11 +442,18 @@ let clockTimer = null;
 function stopTrack() { clearInterval(poll); clearInterval(clockTimer); poll = clockTimer = null; }
 
 // ---------- Navigation ----------
-function go(route, id = "") { location.hash = route + (id ? "/" + id : ""); }
+// Même adresse (l'app installée s'ouvre sur #home) : aucun hashchange n'est émis, l'écran est donc redessiné directement.
+function go(name, id = "") {
+  const target = "#" + name + (id ? "/" + id : "");
+  if (location.hash === target) route(); else location.hash = target;
+}
 function route() {
   loadSession();
   let [name, id] = location.hash.slice(1).split("/");
-  if (!session) name = "login";
+  if (!session) {
+    name = "login";
+    if (location.hash !== "#login") try { history.replaceState(null, "", "#login"); } catch { }
+  }
   else if (!screens.includes(name) || name === "login") name = "home";
   if (name !== "track") stopTrack();
   for (const screen of screens) $("#" + screen).hidden = screen !== name;
