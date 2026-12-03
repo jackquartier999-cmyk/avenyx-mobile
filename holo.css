@@ -65,6 +65,7 @@
 .hud-ring circle { fill: none; stroke-width: 7; }
 .hud-ring .ring-track { stroke: rgb(var(--holo-rgb) / .12); }
 .hud-ring .value { stroke: rgb(var(--holo-rgb)); stroke-linecap: round; stroke-dasharray: 100 100; stroke-dashoffset: calc(100 - var(--value)); filter: drop-shadow(0 0 6px rgb(var(--holo-rgb) / .8)); transition: stroke-dashoffset 1.2s var(--ease-out, ease-out); }
+.hud-ring.empty .value { opacity: 0; }
 .hud-ring .ticks { stroke: rgb(var(--holo-rgb) / .35); stroke-width: 2; stroke-dasharray: .6 4.4; }
 .hud-ring .ring-orbit { position: absolute; inset: -9px; border-radius: 50%; border: 1px dashed rgb(var(--holo2-rgb) / .35); animation: ring-orbit 24s linear infinite; }
 .hud-ring b { position: relative; font-size: 1.9rem; font-weight: 750; font-variant-numeric: tabular-nums; color: var(--ink); text-shadow: 0 0 18px rgb(var(--holo-rgb) / .6); }

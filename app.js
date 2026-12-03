@@ -9,7 +9,7 @@ const Branch = "main";
 const BlobCache = "avenyx-donnees-v1";
 const Local = "https://avenyx.local/";
 const screens = ["login", "home", "viewer", "create", "track", "company", "settings"];
-const SiteVersion = "0.9.0";
+const SiteVersion = "0.9.1";
 let session = null;
 let data = null;          // {companies: Map, portfolios: Map, requests: [], newer, offline}
 let poll = null;
@@ -429,6 +429,7 @@ async function notify(title, body, hash, tag) {
 function setRing(percent) {
   const value = Math.max(0, Math.min(100, Math.round(percent)));
   $("#track-ring").style.setProperty("--value", value);
+  $("#track-ring").classList.toggle("empty", value === 0);
   $("#track-percent").replaceChildren(String(value), node("small", {textContent: "%"}));
 }
 function startTrack(id) {

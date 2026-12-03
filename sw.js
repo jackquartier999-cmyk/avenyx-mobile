@@ -1,6 +1,6 @@
 // Service worker : coquille de l'application disponible hors ligne. Les données (api.github.com) ne passent jamais par ici ;
 // les portfolios consultés sont gardés par l'application elle-même (Cache Storage, contenu repéré par empreinte).
-const Shell = "avenyx-coquille-2";
+const Shell = "avenyx-coquille-3";
 const Files = ["./", "index.html", "app.css", "holo.css", "app.js", "access.js", "access.json", "manifest.webmanifest",
   "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png", "icons/avenyx-logo.png", "icons/avenyx-mark.png"];
 
